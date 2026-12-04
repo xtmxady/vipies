@@ -4,9 +4,9 @@
 #  Auto-detect semua situs di /var/www/
 #  - DB        : harian, retensi dari BACKUP_RETENTION_DAYS (default 14 hari)
 #  - WordPress : zip PENUH wp-content (uploads+plugins+themes+mu-plugins,
-#                minus cache/updraft/wflogs/sampah) tiap 2 hari,
+#                minus cache/updraft/wflogs/sampah) harian,
 #                retensi dari BACKUP_RETENTION_DAYS
-#  - Custom    : zip full tiap 2 hari (retensi dari BACKUP_RETENTION_DAYS)
+#  - Custom    : zip full harian (retensi dari BACKUP_RETENTION_DAYS)
 #  DB creds dibaca dari /var/www/<site>/server/.env bila ada, fallback ke r2-sites.conf
 #  Notif Telegram detail via curl (0 token Hermes)
 # ============================================================
@@ -29,7 +29,6 @@ TG_TOKEN="${TG_BOT_TOKEN:-}"
 TG_CHAT="${TG_CHAT_ID:-}"
 
 DATE=$(date +%F)
-DAY_OF_MONTH=$(date +%-d)
 TMPDIR="/tmp/r2backup"
 mkdir -p "$TMPDIR"
 
@@ -110,7 +109,7 @@ backup_db() {
   rclone delete "${R2}/${SITE}/db" --min-age "$((DB_RETENTION_DAYS+1))d" >> "$LOG" 2>&1 || true
 }
 
-# WordPress WP-CONTENT penuh (uploads+plugins+themes+mu-plugins, minus sampah) — tiap 2 hari
+# WordPress WP-CONTENT penuh (uploads+plugins+themes+mu-plugins, minus sampah) — harian
 backup_wpcontent() {
   local SITE="$1" WEBROOT="$2"
   local ZIP="$TMPDIR/${SITE}-wpcontent-${DATE}.zip"
@@ -133,7 +132,7 @@ backup_wpcontent() {
   fi
 }
 
-# CUSTOM full zip (tiap 2 hari)
+# CUSTOM full zip (harian)
 backup_custom() {
   local SITE="$1" WEBROOT="$2"
   local ZIP="$TMPDIR/${SITE}-${DATE}.zip"
@@ -178,19 +177,11 @@ for webdir in /var/www/*/; do
   if [ -f "$webdir/wp-config.php" ] || [ -d "$webdir/wp-content" ]; then
     echo "   _(WordPress)_" >> "$REPORT"
     backup_db "$site" "$dbinfo"
-    if (( 10#$DAY_OF_MONTH % 2 == 0 )); then
-      backup_wpcontent "$site" "$webdir"
-    else
-      echo "$(date '+%F %T') |    wp-content: skip (hari ganjil)" >> "$REPORT"
-    fi
+    backup_wpcontent "$site" "$webdir"
   else
     echo "   _(Custom site)_" >> "$REPORT"
     backup_db "$site" "$dbinfo"
-    if (( 10#$DAY_OF_MONTH % 2 == 0 )); then
-      backup_custom "$site" "$webdir"
-    else
-      echo "$(date '+%F %T') |    folder: skip (hari ganjil)" >> "$REPORT"
-    fi
+    backup_custom "$site" "$webdir"
   fi
 done
 
