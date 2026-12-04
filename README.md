@@ -83,6 +83,7 @@ sudo bash setup.sh
 | 12-hardening | fail2ban + PHP exec lock in uploads |
 | 13-migrate | Hermes + 9router install + restore server config from R2 |
 | 14-swap | Ensure 2GB swap + swappiness=10 |
+| 19-r2-restore | Restore a WP site from R2/B2 backup (`vipies-restore`) — DB and/or wp-content, or download-only |
 
 ### Verify after setup
 
@@ -120,6 +121,7 @@ Interactive `setup.sh` menu:
 | 17 | 16-adminer | Adminer — web DB manager at http://IP/adminer (MySQL login) |
 | 18 | 17-cert | SSL via vipies-cert — enable HTTPS after DNS points |
 | 19 | 18-delete-site | **DESTRUCTIVE** — vipies-delete-site removes a site completely: files, MySQL DB+user, nginx config, SSL cert, r2-sites.conf entry |
+| 20 | 19-r2-restore | Restore site from R2/B2 backup (`vipies-restore`) — DB and/or wp-content, or download-only |
 
 ## 🔁 VPS Migration
 
@@ -205,6 +207,7 @@ vipies-monitor
 | `BACKUP_ENABLED` | Set to `1` to enable backup |
 | `BACKUP_REMOTE_NAME` | Rclone remote name (default `r2` for R2, `b2` for B2) |
 | `BACKUP_BUCKET` | Bucket name (default `hermes` for R2, `hermesyda` for B2) |
+| `BACKUP_RETENTION_DAYS` | Backup retention in days (default `14`) |
 | `R2_ACCOUNT_ID` | Cloudflare R2 Account ID (for R2 provider) |
 | `R2_ACCESS_KEY_ID` | R2 API Token Access Key ID |
 | `R2_SECRET_ACCESS_KEY` | R2 API Token Secret Access Key |
@@ -247,6 +250,28 @@ sudo bash setup.sh
 Module auto-creates rclone remote `b2` using native B2 type (no S3 endpoint needed). Backup script (`/root/r2-backup.sh`) reads `/etc/vipies.conf` — works with both R2 and B2 seamlessly.
 
 > ⚠️ **Egress cost:** B2 charges for data transfer out. If using Cloudflare CDN, enable **Bandwidth Alliance** (free egress via CF). Otherwise factor egress cost in your backup strategy.
+
+## ♻️ Restore a Site from Backup
+
+`vipies-restore` (module 19, menu option 20) restores a WordPress site from the R2/B2 backups made by module 07. It assumes WordPress is **already installed** on this VPS via `vipies-new-site` — restore only overwrites content, it does not create the site.
+
+```bash
+sudo bash setup.sh   # pick [20] Restore situs dari backup R2/B2
+vipies-restore                                    # interactive menu
+vipies-restore --site example.com --action both   # restore latest DB + wp-content
+vipies-restore --site example.com --action download  # download only, no restore
+vipies-restore --site example.com --action db --dry-run
+```
+
+Interactive flow: pick a domain (from the bucket, matched with `/var/www/`) → pick a backup date (latest is default) → pick an action: `1` DB only, `2` wp-content only, `3` both, `4` download only.
+
+Safety rules built in:
+
+- The target database is read from the site's own `wp-config.php`. MySQL root is only the actor running the import: `/root/.my.cnf` is used first, otherwise root user/password is prompted (hidden input, never logged); if root login fails it falls back to the site DB user from `wp-config.php`.
+- `wp-config.php` is **never** overwritten automatically.
+- Before any destructive step, the current DB is dumped to `/root/restore-backups/` and the old `wp-content` is renamed to `wp-content.bak-<timestamp>` — neither is auto-deleted. If the snapshot fails, restore aborts before anything is overwritten.
+- wp-content restore checks free disk first (needs at least 2x the zip size), unzips to staging, then swaps.
+- After restore it verifies: table count in the DB, `wp db check` / `siteurl` when WP-CLI is available, and the file count in `wp-content`.
 
 ## 🔐 Security
 

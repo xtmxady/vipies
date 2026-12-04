@@ -83,6 +83,7 @@ sudo bash setup.sh
 | 12-hardening | fail2ban + kunci eksekusi PHP di uploads (anti-shell) |
 | 13-migrate | Install Hermes + 9router + restore config server dari R2 |
 | 14-swap | Pastikan swap 2GB (default) + tuning swappiness |
+| 19-r2-restore | Restore situs WP dari backup R2/B2 (`vipies-restore`) — DB dan/atau wp-content, atau download saja |
 
 ### Verifikasi setelah setup
 
@@ -120,6 +121,7 @@ Menu interaktif `setup.sh`:
 | 17 | 16-adminer | Adminer — DB manager web, akses http://IP/adminer (login user/pass MySQL) |
 | 18 | 17-cert | SSL via vipies-cert — pasang HTTPS setelah DNS pointing |
 | 19 | 18-delete-site | **DESTRUKTIF** — vipies-delete-site hapus situs lengkap: file, DB+user MySQL, config nginx, SSL cert, entry r2-sites.conf |
+| 20 | 19-r2-restore | Restore situs dari backup R2/B2 (`vipies-restore`) — DB dan/atau wp-content, atau download saja |
 
 ## 🔁 Migrasi VPS
 
@@ -210,6 +212,7 @@ vipies-monitor
 | `BACKUP_ENABLED` | Set `1` untuk mengaktifkan backup |
 | `BACKUP_REMOTE_NAME` | Nama remote rclone (default `r2` untuk R2, `b2` untuk B2) |
 | `BACKUP_BUCKET` | Nama bucket (default `hermes` untuk R2, `hermesyda` untuk B2) |
+| `BACKUP_RETENTION_DAYS` | Retensi backup dalam hari (default `14`) |
 | `R2_ACCOUNT_ID` | Cloudflare R2 Account ID (untuk provider R2) |
 | `R2_ACCESS_KEY_ID` | R2 API Token Access Key ID |
 | `R2_SECRET_ACCESS_KEY` | R2 API Token Secret Access Key |
@@ -252,6 +255,28 @@ sudo bash setup.sh
 Modul otomatis membuat remote rclone `b2` menggunakan tipe B2 native (tanpa butuh S3 endpoint). Script backup (`/root/r2-backup.sh`) membaca `/etc/vipies.conf` — bekerja dengan R2 dan B2 secara seamless.
 
 > ⚠️ **Biaya egress:** B2 charge untuk transfer data keluar. Kalau pakai Cloudflare CDN, aktifkan **Bandwidth Alliance** (gratis egress via CF). Kalau tidak, hitung biaya egress di strategi backup Anda.
+
+## ♻️ Restore Situs dari Backup
+
+`vipies-restore` (modul 19, menu opsi 20) mengembalikan situs WordPress dari backup R2/B2 yang dibuat modul 07. Diasumsikan WordPress **sudah terinstall** di VPS ini lewat `vipies-new-site` — restore hanya menimpa isi, tidak membuat situs baru.
+
+```bash
+sudo bash setup.sh   # pilih [20] Restore situs dari backup R2/B2
+vipies-restore                                    # menu interaktif
+vipies-restore --site example.com --action both   # restore DB + wp-content terbaru
+vipies-restore --site example.com --action download  # download saja, tanpa restore
+vipies-restore --site example.com --action db --dry-run
+```
+
+Alur interaktif: pilih domain (dari bucket, dicocokkan dengan `/var/www/`) → pilih tanggal backup (terbaru = default) → pilih aksi: `1` DB saja, `2` wp-content saja, `3` keduanya, `4` download saja.
+
+Aturan keamanan yang sudah dibangun:
+
+- Database target dibaca dari `wp-config.php` situs itu sendiri. User root MySQL hanya sebagai aktor yang menjalankan import: `/root/.my.cnf` dipakai dulu, kalau tidak ada baru ditanya user + password root (input tersembunyi, tidak ditulis ke log); kalau login root gagal, fallback ke user DB situs dari `wp-config.php`.
+- `wp-config.php` **tidak pernah** ditimpa otomatis.
+- Sebelum langkah destruktif apa pun, DB sekarang di-dump ke `/root/restore-backups/` dan `wp-content` lama dipindah ke `wp-content.bak-<waktu>` — keduanya tidak dihapus otomatis. Kalau snapshot gagal, restore batal sebelum ada yang ditimpa.
+- Restore wp-content cek disk dulu (butuh minimal 2x ukuran zip), unzip ke staging, baru ditukar.
+- Setelah restore ada verifikasi: jumlah tabel di DB, `wp db check` / `siteurl` kalau WP-CLI tersedia, dan jumlah file di `wp-content`.
 
 ## 🔐 Keamanan
 

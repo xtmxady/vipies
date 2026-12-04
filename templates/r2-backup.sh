@@ -2,10 +2,11 @@
 # ============================================================
 #  Backup otomatis ke R2 (Cloudflare) - AUTO-SCAN + REPORT DETAIL
 #  Auto-detect semua situs di /var/www/
-#  - DB        : harian, retensi 5 hari
+#  - DB        : harian, retensi dari BACKUP_RETENTION_DAYS (default 14 hari)
 #  - WordPress : zip PENUH wp-content (uploads+plugins+themes+mu-plugins,
-#                minus cache/updraft/wflogs/sampah) tiap 2 hari, retensi 4
-#  - Custom    : zip full tiap 2 hari (retensi 4)
+#                minus cache/updraft/wflogs/sampah) tiap 2 hari,
+#                retensi dari BACKUP_RETENTION_DAYS
+#  - Custom    : zip full tiap 2 hari (retensi dari BACKUP_RETENTION_DAYS)
 #  DB creds dibaca dari /var/www/<site>/server/.env bila ada, fallback ke r2-sites.conf
 #  Notif Telegram detail via curl (0 token Hermes)
 # ============================================================
@@ -16,8 +17,10 @@ set -e
 [ -f /etc/vipies.conf ] && source /etc/vipies.conf
 R2_REMOTE="${R2_REMOTE_NAME:-r2}:${R2_BUCKET:-hermes}"
 R2="$R2_REMOTE"
-DB_RETENTION_DAYS=5
-CODE_RETENTION_DAYS=8
+# Retensi diambil dari /etc/vipies.conf (ditulis modul 07 dari .env
+# BACKUP_RETENTION_DAYS, default 14 hari). Sebelumnya hardcode 5/8.
+DB_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
+CODE_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 LOG="/var/log/r2-backup.log"
 REPORT="${TMPDIR_REPORT:-/root/backup-report.txt}"
 SITES_CONF="/root/r2-sites.conf"
@@ -99,7 +102,7 @@ backup_db() {
   fi
   if upload "$TMPDIR/${db}-${DATE}.sql.gz" "${R2}/${SITE}/db/${db}-${DATE}.sql.gz"; then
     local n=$(count_files "db" "${db}-*.sql.gz")
-    echo "$(date '+%F %T') |    ✅ DB \`${db}-${DATE}.sql.gz\` (ke-$n/5)" >> "$REPORT"
+    echo "$(date '+%F %T') |    ✅ DB \`${db}-${DATE}.sql.gz\` (ke-$n/${DB_RETENTION_DAYS})" >> "$REPORT"
   else
     echo "$(date '+%F %T') |    ❌ DB \`${db}-${DATE}.sql.gz\` GAGAL upload" >> "$REPORT"
   fi
@@ -118,7 +121,7 @@ backup_wpcontent() {
   if [ -s "$ZIP" ]; then
     if upload "$ZIP" "${R2}/${SITE}/files/${SITE}-wpcontent-${DATE}.zip"; then
       local n=$(count_files "files" "${SITE}-wpcontent-*.zip")
-      echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` (ke-$n/4)" >> "$REPORT"
+      echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
     else
       echo "$(date '+%F %T') |    ❌ WPContent \`${SITE}-wpcontent-${DATE}.zip\` GAGAL upload" >> "$REPORT"
     fi
@@ -138,7 +141,7 @@ backup_custom() {
   if [ -s "$ZIP" ]; then
     if upload "$ZIP" "${R2}/${SITE}/files/${SITE}-${DATE}.zip"; then
       local n=$(count_files "files" "${SITE}-*.zip")
-      echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` (ke-$n/4)" >> "$REPORT"
+      echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
     else
       echo "$(date '+%F %T') |    ❌ Folder \`${SITE}-${DATE}.zip\` GAGAL upload" >> "$REPORT"
     fi

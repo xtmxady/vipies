@@ -73,8 +73,9 @@ menu() {
   echo " 17) Adminer (DB manager web, akses IP/adminer)"
   echo " 18) SSL cert (vipies-cert — pasang HTTPS setelah DNS pointing)"
   echo " 19) Delete site (vipies-delete-site — HAPUS situs lengkap, destructive!)"
+  echo " 20) Restore situs dari backup R2/B2 (vipies-restore)"
   echo "  0) Keluar"
-  echo -n "Pilih [0-19]: "; read -r choice
+  echo -n "Pilih [0-20]: "; read -r choice
   echo ""
 }
 
@@ -120,6 +121,7 @@ while true; do
    17) run_module 16-adminer.sh "Adminer (DB manager web)" ;;
    18) run_module 17-cert.sh "SSL cert (vipies-cert)" ;;
    19) run_module 18-delete-site.sh "Delete site (destructive)" ;;
+   20) run_module 19-r2-restore.sh "Restore situs dari backup R2/B2" ;;
     0) echo -e "${GREEN}Selesai. Bye!${NC}"; exit 0 ;;
     *) echo -e "${RED}Pilihan tidak valid.${NC}" ;;
   esac
