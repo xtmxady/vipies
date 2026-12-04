@@ -13,7 +13,7 @@ Built primarily for **Ubuntu 24.04**. Also works on **22.04 / 20.04** — PHP, N
 - **PHP-FPM + OPcache** — all common extensions, OPcache 128MB / 10k files
 - **MySQL** — root password setup, create DB + users, change passwords (`vipies-db` helper)
 - **WP-CLI + Certbot** — global wp-cli, SSL via snap certbot (no pyOpenSSL conflicts)
-- **Backup to R2** — automated DB + file backups to Cloudflare R2, configurable retention
+- **Backup to R2/B2** — automated DB + file backups to Cloudflare R2 or Backblaze B2, configurable retention
 - **Monitoring** — cron every 30 min, Telegram alerts when services go down / high RAM / disk / load
 - **Auto-restart** — systemd `Restart=always` for nginx, mysql, php-fpm
 - **Auto-fix permissions** — inotify daemon, real-time chown/chmod on WordPress uploads folders
@@ -108,7 +108,7 @@ Interactive `setup.sh` menu:
 | 5 | 04-php | PHP-FPM + OPcache |
 | 6 | 05-mysql | MySQL + DB management |
 | 7 | 06-wpcli | WP-CLI + Certbot |
-| 8 | 07-backup | R2 Backup + cron |
+| 8 | 07-backup | Backup (R2/B2) + cron |
 | 9 | 08-monitoring | Monitoring + Telegram alerts |
 | 10 | 09-autorestart | Auto-restart services |
 | 11 | 10-permission | Auto-fix permissions |
@@ -201,15 +201,52 @@ vipies-monitor
 | `TG_CHAT_ID` | Target chat/group ID for notifications |
 | `NODE_VERSION` | (optional) Node.js version, default 22 |
 | `PHP_VERSION` | (optional) PHP version, default 8.3 |
-| `R2_ENABLED` | Set to `1` to enable R2 backup |
-| `R2_REMOTE_NAME` | Rclone remote name (default `r2`) |
-| `R2_BUCKET` | R2 bucket name (default `hermes`) |
-| `R2_ACCOUNT_ID` | Cloudflare R2 Account ID (auto-creates rclone remote) |
+| `BACKUP_PROVIDER` | Storage provider: `r2` (Cloudflare R2) or `b2` (Backblaze B2), default `r2` |
+| `BACKUP_ENABLED` | Set to `1` to enable backup |
+| `BACKUP_REMOTE_NAME` | Rclone remote name (default `r2` for R2, `b2` for B2) |
+| `BACKUP_BUCKET` | Bucket name (default `hermes` for R2, `hermesyda` for B2) |
+| `R2_ACCOUNT_ID` | Cloudflare R2 Account ID (for R2 provider) |
 | `R2_ACCESS_KEY_ID` | R2 API Token Access Key ID |
 | `R2_SECRET_ACCESS_KEY` | R2 API Token Secret Access Key |
+| `B2_KEY_ID` | Backblaze B2 Application Key ID (format: `004...`) |
+| `B2_APPLICATION_KEY` | Backblaze B2 Application Key (format: `K004...`) |
 
 > ⚠️ **Do NOT commit `.env`** — it's already in `.gitignore`. Credentials stay safe on your server.
 > Other credentials (for cron-based scripts) are automatically copied to `/etc/vipies.conf` (chmod 600) during setup.
+
+## 🪣 Backblaze B2 Setup
+
+**Why B2?** Alternative to R2. Backblaze B2 offers S3-compatible API with low storage cost, but **egress/transfer is paid** (unlike R2 free egress). Use if you prefer B2 or already in their ecosystem.
+
+### 1. Create B2 Bucket & Application Key
+1. Backblaze Console → **Buckets** → **Create Bucket** (name: `hermesyda` or your choice)
+2. **App Keys** → **Add a New Application Key**
+   - Name: `hermes-backup`
+   - Bucket: select your bucket
+   - Type: **Application Key** (not Master Key)
+   - Click **Create** → save:
+     - **keyID** (format: `004275357d4bfbe0000000001`)
+     - **applicationKey** (format: `K004oeluuf2BluuGAwferI8pC3I+95I`) — **shown once only**
+
+### 2. Configure `.env`
+```bash
+BACKUP_PROVIDER=b2
+BACKUP_ENABLED=1
+BACKUP_REMOTE_NAME=b2
+BACKUP_BUCKET=hermesyda
+B2_KEY_ID=004275357d4bfbe0000000001
+B2_APPLICATION_KEY=K004oeluuf2BluuGAwferI8pC3I+95I
+```
+
+### 3. Run Module 07
+```bash
+sudo bash setup.sh
+# Pick [8] Backup (R2/B2) + cron
+```
+
+Module auto-creates rclone remote `b2` using native B2 type (no S3 endpoint needed). Backup script (`/root/r2-backup.sh`) reads `/etc/vipies.conf` — works with both R2 and B2 seamlessly.
+
+> ⚠️ **Egress cost:** B2 charges for data transfer out. If using Cloudflare CDN, enable **Bandwidth Alliance** (free egress via CF). Otherwise factor egress cost in your backup strategy.
 
 ## 🔐 Security
 

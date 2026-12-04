@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # vipies — Modul 14: Backup/Restore Config Server (TERPISAH)
-# Backup & pulihkan konfigurasi server ke/dari R2:
+# Backup & pulihkan konfigurasi server ke/dari R2 atau B2:
 #   Hermes (~/.hermes), 9router (~/.9router), Nginx, LetsEncrypt,
 #   PM2 dump, crontab, fail2ban, envs situs, rclone.conf,
 #   mysql-root.cnf, vipies.conf + migrate-restore.sh
@@ -27,13 +27,19 @@ if ! command -v rclone >/dev/null 2>&1; then
   warn "rclone belum ada — install dulu..."
   curl -fsSL https://rclone.org/install.sh | bash >/dev/null 2>&1 || { err "Gagal install rclone."; exit 1; }
 fi
-if ! rclone lsf r2:hermes/server-config >/dev/null 2>&1; then
-  err "Remote rclone 'r2' (bucket 'hermes') belum bisa diakses."
-  err "Konfigurasi dulu: rclone config (remote 'r2' → bucket 'hermes')"
+
+# Load config from /etc/vipies.conf (created by module 07)
+[ -f /etc/vipies.conf ] && source /etc/vipies.conf
+REMOTE_NAME="${R2_REMOTE_NAME:-r2}"
+BUCKET_NAME="${R2_BUCKET:-hermes}"
+R2="${REMOTE_NAME}:${BUCKET_NAME}/server-config"
+
+if ! rclone lsf "${R2}" >/dev/null 2>&1; then
+  err "Remote rclone '${REMOTE_NAME}' (bucket '${BUCKET_NAME}') belum bisa diakses."
+  err "Konfigurasi dulu via modul 07 atau: rclone config (remote '${REMOTE_NAME}' → bucket '${BUCKET_NAME}')"
   exit 1
 fi
 
-R2="r2:hermes/server-config"
 STAMP=$(date +%F)
 STAGE="/root/.migrate-backup"
 LOG="/root/migrate-backup.log"

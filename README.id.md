@@ -13,7 +13,7 @@ Dibuat khusus untuk **Ubuntu 24.04**. Juga jalan di **22.04 / 20.04** — versi 
 - **PHP-FPM + OPcache** — ekstensi lengkap, OPcache 128MB / 10k file
 - **MySQL** — setup password root, buat DB + user, ganti password (`vipies-db` helper)
 - **WP-CLI + Certbot** — wp-cli global, SSL via snap certbot (tanpa konflik pyOpenSSL)
-- **Backup ke R2** — backup DB + file otomatis ke Cloudflare R2, retensi bisa diatur
+- **Backup ke R2/B2** — backup DB + file otomatis ke Cloudflare R2 atau Backblaze B2, retensi bisa diatur
 - **Monitoring** — cron tiap 30 menit, notifikasi Telegram saat service down / RAM / disk / load tinggi
 - **Auto-restart** — systemd `Restart=always` untuk nginx, mysql, php-fpm
 - **Auto-fix permission** — daemon inotify, chown/chmod real-time di folder uploads WordPress
@@ -75,7 +75,7 @@ sudo bash setup.sh
 | 04-php | PHP-FPM + OPcache + ekstensi |
 | 05-mysql | Install MySQL + password root + `/root/.my.cnf` |
 | 06-wpcli | WP-CLI + Certbot (snap) — *modul paling lambat (download snap)* |
-| 07-backup | rclone + remote R2 (auto-konfigurasi dari .env) + cron backup |
+| 07-backup | rclone + remote Backup (R2/B2) (auto-konfigurasi dari .env) + cron backup |
 | 08-monitoring | Script monitor + cron tiap 10 menit + `/etc/vipies.conf` |
 | 09-autorestart | systemd Restart=always (nginx/mysql/php) |
 | 10-permission | Daemon inotify auto chown/chmod di uploads |
@@ -206,15 +206,52 @@ vipies-monitor
 | `TG_CHAT_ID` | Chat/group tujuan notifikasi |
 | `NODE_VERSION` | (opsional) Versi Node.js, default 22 |
 | `PHP_VERSION` | (opsional) Versi PHP, default 8.3 |
-| `R2_ENABLED` | Set `1` untuk mengaktifkan backup R2 |
-| `R2_REMOTE_NAME` | Nama remote rclone (default `r2`) |
-| `R2_BUCKET` | Nama bucket R2 (default `hermes`) |
-| `R2_ACCOUNT_ID` | Cloudflare R2 Account ID (auto-buat remote rclone) |
+| `BACKUP_PROVIDER` | Provider storage: `r2` (Cloudflare R2) atau `b2` (Backblaze B2), default `r2` |
+| `BACKUP_ENABLED` | Set `1` untuk mengaktifkan backup |
+| `BACKUP_REMOTE_NAME` | Nama remote rclone (default `r2` untuk R2, `b2` untuk B2) |
+| `BACKUP_BUCKET` | Nama bucket (default `hermes` untuk R2, `hermesyda` untuk B2) |
+| `R2_ACCOUNT_ID` | Cloudflare R2 Account ID (untuk provider R2) |
 | `R2_ACCESS_KEY_ID` | R2 API Token Access Key ID |
 | `R2_SECRET_ACCESS_KEY` | R2 API Token Secret Access Key |
+| `B2_KEY_ID` | Backblaze B2 Application Key ID (format: `004...`) |
+| `B2_APPLICATION_KEY` | Backblaze B2 Application Key (format: `K004...`) |
 
 > ⚠️ **JANGAN commit `.env`** — sudah ada di `.gitignore`. Kredensial aman di server.
 > Kredensial lain (untuk script cron) otomatis disalin ke `/etc/vipies.conf` (chmod 600) saat setup.
+
+## 🪣 Setup Backblaze B2
+
+**Kenapa B2?** Alternatif R2. Backblaze B2 menawarkan API S3-kompatibel dengan biaya storage murah, tapi **egress/transfer keluar berbayar** (tidak seperti R2 yang gratis). Gunakan jika Anda suka B2 atau sudah di ekosistem mereka.
+
+### 1. Buat Bucket & Application Key B2
+1. Backblaze Console → **Buckets** → **Create Bucket** (nama: `hermesyda` atau bebas)
+2. **App Keys** → **Add a New Application Key**
+   - Name: `hermes-backup`
+   - Bucket: pilih bucket Anda
+   - Type: **Application Key** (bukan Master Key)
+   - Klik **Create** → simpan:
+     - **keyID** (format: `004275357d4bfbe0000000001`)
+     - **applicationKey** (format: `K004oeluuf2BluuGAwferI8pC3I+95I`) — **hanya ditampilkan sekali**
+
+### 2. Konfigurasi `.env`
+```bash
+BACKUP_PROVIDER=b2
+BACKUP_ENABLED=1
+BACKUP_REMOTE_NAME=b2
+BACKUP_BUCKET=hermesyda
+B2_KEY_ID=004275357d4bfbe0000000001
+B2_APPLICATION_KEY=K004oeluuf2BluuGAwferI8pC3I+95I
+```
+
+### 3. Jalankan Modul 07
+```bash
+sudo bash setup.sh
+# Pilih [8] Backup (R2/B2) + cron
+```
+
+Modul otomatis membuat remote rclone `b2` menggunakan tipe B2 native (tanpa butuh S3 endpoint). Script backup (`/root/r2-backup.sh`) membaca `/etc/vipies.conf` — bekerja dengan R2 dan B2 secara seamless.
+
+> ⚠️ **Biaya egress:** B2 charge untuk transfer data keluar. Kalau pakai Cloudflare CDN, aktifkan **Bandwidth Alliance** (gratis egress via CF). Kalau tidak, hitung biaya egress di strategi backup Anda.
 
 ## 🔐 Keamanan
 

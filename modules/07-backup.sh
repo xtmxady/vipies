@@ -1,17 +1,29 @@
 #!/bin/bash
 # ============================================================
 #  vipies — 07-backup.sh
-#  Install rclone + pasang script backup R2 (dari /root/r2-backup.sh)
+#  Install rclone + pasang script backup (R2/B2)
 #  + cron harian tengah malam
 # ============================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source modules/lib.sh
 
-if [ "${R2_ENABLED:-0}" != "1" ]; then
-  warn "R2_ENABLED != 1 — lewati. Set .env R2_ENABLED=1 untuk aktifkan."
+if [ "${BACKUP_ENABLED:-0}" != "1" ]; then
+  warn "BACKUP_ENABLED != 1 — lewati. Set .env BACKUP_ENABLED=1 untuk aktifkan."
   return 0 2>/dev/null || exit 0
 fi
+
+# Determine storage provider (r2 or b2)
+PROVIDER="${BACKUP_PROVIDER:-r2}"
+if [ "$PROVIDER" = "b2" ]; then
+  DEFAULT_REMOTE="b2"
+  DEFAULT_BUCKET="hermesyda"
+else
+  DEFAULT_REMOTE="r2"
+  DEFAULT_BUCKET="hermes"
+fi
+REMOTE_NAME="${BACKUP_REMOTE_NAME:-$DEFAULT_REMOTE}"
+BUCKET_NAME="${BACKUP_BUCKET:-$DEFAULT_BUCKET}"
 
 step "Menginstall rclone..."
 if ! command -v rclone >/dev/null 2>&1; then
@@ -19,23 +31,39 @@ if ! command -v rclone >/dev/null 2>&1; then
 fi
 ok "rclone $(rclone --version | head -1 | grep -oE '[0-9.]+') terinstall"
 
-step "Memeriksa konfigurasi remote rclone ($R2_REMOTE_NAME -> $R2_BUCKET)..."
+step "Memeriksa konfigurasi remote rclone ($REMOTE_NAME -> $BUCKET_NAME)..."
 # Auto-create remote rclone dari .env bila credentials tersedia
-if ! rclone lsd "${R2_REMOTE_NAME}:" >/dev/null 2>&1; then
-  if [ -n "${R2_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ]; then
-    ok "Membuat remote rclone '$R2_REMOTE_NAME' dari .env..."
-    rclone config create "$R2_REMOTE_NAME" s3 \
-      provider "Cloudflare" \
-      access_key_id "${R2_ACCESS_KEY_ID}" \
-      secret_access_key "${R2_SECRET_ACCESS_KEY}" \
-      endpoint "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-      >/dev/null 2>&1
-    rclone lsd "${R2_REMOTE_NAME}:" >/dev/null 2>&1 \
-      && ok "Remote '$R2_REMOTE_NAME' dibuat & terhubung" \
-      || warn "Remote dibuat tapi belum terhubung — cek credentials"
+if ! rclone lsd "${REMOTE_NAME}:" >/dev/null 2>&1; then
+  if [ "$PROVIDER" = "b2" ]; then
+    if [ -n "${B2_KEY_ID:-}" ] && [ -n "${B2_APPLICATION_KEY:-}" ]; then
+      ok "Membuat remote rclone '$REMOTE_NAME' (B2) dari .env..."
+      rclone config create "$REMOTE_NAME" b2 \
+        account "${B2_KEY_ID}" \
+        key "${B2_APPLICATION_KEY}" \
+        >/dev/null 2>&1
+      rclone lsd "${REMOTE_NAME}:" >/dev/null 2>&1 \
+        && ok "Remote '$REMOTE_NAME' (B2) dibuat & terhubung" \
+        || warn "Remote dibuat tapi belum terhubung — cek credentials B2"
+    else
+      warn "Remote '$REMOTE_NAME' belum dikonfigurasi & B2 credentials kosong di .env."
+      warn "Isi .env: B2_KEY_ID, B2_APPLICATION_KEY, lalu jalankan ulang modul 07."
+    fi
   else
-    warn "Remote '$R2_REMOTE_NAME' belum dikonfigurasi & R2 credentials kosong di .env."
-    warn "Isi .env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, lalu jalankan ulang modul 07."
+    if [ -n "${R2_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ]; then
+      ok "Membuat remote rclone '$REMOTE_NAME' (R2) dari .env..."
+      rclone config create "$REMOTE_NAME" s3 \
+        provider "Cloudflare" \
+        access_key_id "${R2_ACCESS_KEY_ID}" \
+        secret_access_key "${R2_SECRET_ACCESS_KEY}" \
+        endpoint "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+        >/dev/null 2>&1
+      rclone lsd "${REMOTE_NAME}:" >/dev/null 2>&1 \
+        && ok "Remote '$REMOTE_NAME' (R2) dibuat & terhubung" \
+        || warn "Remote dibuat tapi belum terhubung — cek credentials R2"
+    else
+      warn "Remote '$REMOTE_NAME' belum dikonfigurasi & R2 credentials kosong di .env."
+      warn "Isi .env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, lalu jalankan ulang modul 07."
+    fi
   fi
 fi
 
@@ -84,4 +112,18 @@ else
   ok "Cron backup sudah ada"
 fi
 
-ok "Module 07 selesai — Backup R2 + cron aktif."
+# Write config for backup script (used by cron)
+cat > /etc/vipies.conf <<EOF
+# vipies — credentials (dibaca oleh script yang jalan via cron)
+# Di-generate otomatis oleh setup.sh dari .env. JANGAN edit manual.
+TG_BOT_TOKEN=${TG_BOT_TOKEN}
+TG_CHAT_ID=${TG_CHAT_ID}
+R2_REMOTE_NAME=${REMOTE_NAME}
+R2_BUCKET=${BUCKET_NAME}
+ADMINER_PASS=${ADMINER_PASS:-}
+SITE_URL=${SITE_URL:-}
+CF_API_TOKEN=${CF_API_TOKEN:-}
+EOF
+chmod 600 /etc/vipies.conf
+
+ok "Module 07 selesai — Backup ${PROVIDER^^} + cron aktif."
