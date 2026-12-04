@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # ============================================================
 # migrate-restore.sh — restore config server (jalankan di VPS BARU)
-# Download ZIP config dari R2 → taruh tiap bagian ke folder target.
-# Prasyarat di VPS baru: rclone terpasang & remote "r2" sudah ada.
+# Download ZIP config dari R2/B2 → taruh tiap bagian ke folder target.
+# Prasyarat di VPS baru: rclone terpasang & remote sudah dikonfigurasi via modul 07.
 # ============================================================
 set -u
-R2="r2:hermes/server-config"
+
+# Load config (created by module 07 on new VPS after setup)
+[ -f /etc/vipies.conf ] && source /etc/vipies.conf
+REMOTE_NAME="${R2_REMOTE_NAME:-r2}"
+BUCKET_NAME="${R2_BUCKET:-hermes}"
+R2="${REMOTE_NAME}:${BUCKET_NAME}/server-config"
+
 STAGE="/root/.migrate-restore"
 ZIP="$STAGE/config.zip"
 LOG="/root/migrate-restore.log"
@@ -19,7 +25,7 @@ echo "== migrate-restore $(date +%F) ==" > "$LOG"
 if [ -z "$DATE" ]; then
   DATE=$(rclone lsf "$R2" --files-only 2>/dev/null | grep -oE 'migrate-config-[0-9-]+' | sort | tail -1 | sed 's/migrate-config-//')
 fi
-[ -z "$DATE" ] && { echo "❌ Tidak ada backup config di R2."; exit 1; }
+[ -z "$DATE" ] && { echo "❌ Tidak ada backup config di $REMOTE_NAME:$BUCKET_NAME."; exit 1; }
 
 echo ">> Download migrate-config-${DATE}.zip ..." | tee -a "$LOG"
 rclone copyto "$R2/migrate-config-${DATE}.zip" "$ZIP" >> "$LOG" 2>&1 || { echo "❌ Download gagal."; exit 1; }
