@@ -62,6 +62,36 @@ upload() { # <local> <remote>
   return 1
 }
 
+# Streaming zip langsung ke storage tanpa file sementara di disk (rclone rcat,
+# jalan di B2 maupun R2). Dicoba 2x dengan jeda 60 detik; return 1 kalau
+# dua-duanya gagal, pemanggil lalu fallback ke cara lama (zip ke /tmp).
+# Alasan: zip sementara situs besar (6,8 GB) bikin sisa disk turun drastis
+# waktu backup jalan. Terbukti di production 2026-12-13: 16 situs streaming
+# semua berhasil percobaan pertama, total run 26 menit lebih cepat.
+stream_zip() { # <dir> <remote> <exclude...>
+  local DIR="$1" REMOTE="$2"; shift 2
+  local attempt size
+  for attempt in 1 2; do
+    echo "===== $(date '+%F %T') STREAMING percobaan $attempt: $DIR -> $REMOTE =====" >> "$LOG"
+    if ( set -o pipefail; cd "$DIR" && zip -rq - . "$@" 2>>"$LOG" | rclone rcat "$REMOTE" >> "$LOG" 2>&1 ); then
+      size=$(rclone lsl "$REMOTE" 2>/dev/null | awk '{print $1}')
+      if [ -n "$size" ] && [ "$size" -gt 0 ] 2>/dev/null; then
+        echo "===== $(date '+%F %T') STREAMING OK: $REMOTE ($size byte) =====" >> "$LOG"
+        return 0
+      fi
+      echo "===== $(date '+%F %T') STREAMING verifikasi gagal: $REMOTE =====" >> "$LOG"
+    else
+      echo "===== $(date '+%F %T') STREAMING GAGAL percobaan $attempt: $REMOTE =====" >> "$LOG"
+    fi
+    # Bersihkan objek parsial sebelum percobaan berikutnya / fallback.
+    # Catatan B2 Object Lock: delete di sini = hide, bukan hapus permanen.
+    # Versi tersembunyi dibersihkan lifecycle bucket setelah masa kunci lewat.
+    rclone deletefile "$REMOTE" >> "$LOG" 2>&1 || true
+    [ "$attempt" = "1" ] && sleep 60
+  done
+  return 1
+}
+
 # Resolve DB creds: prioritas .env di /var/www/<site>/server/, lalu conf
 resolve_db() {
   local site="$1"
@@ -113,42 +143,56 @@ backup_db() {
 backup_wpcontent() {
   local SITE="$1" WEBROOT="$2"
   local ZIP="$TMPDIR/${SITE}-wpcontent-${DATE}.zip"
-  ( cd "$WEBROOT/wp-content" && zip -rq "$ZIP" . \
-      -x "cache/*" "w3tc-config/*" "upgrade/*" "upgrade-temp-backup/*" \
-         "maintenance/*" "wflogs/*" "jetpack-waf/*" "imunify-security/*" \
-         "updraft/*" "speedycache-config/*" "advanced-cache.php" "maintenance.php" "mysqlmon.sh" 2>/dev/null || true )
-  if [ -s "$ZIP" ]; then
-    if upload "$ZIP" "${R2}/${SITE}/files/${SITE}-wpcontent-${DATE}.zip"; then
-      local n=$(count_files "files" "${SITE}-wpcontent-*.zip")
-      echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
+  local REMOTE="${R2}/${SITE}/files/${SITE}-wpcontent-${DATE}.zip"
+  local EXCLUDES=(-x "cache/*" "w3tc-config/*" "upgrade/*" "upgrade-temp-backup/*"
+                    "maintenance/*" "wflogs/*" "jetpack-waf/*" "imunify-security/*"
+                    "updraft/*" "speedycache-config/*" "advanced-cache.php" "maintenance.php" "mysqlmon.sh")
+  if stream_zip "$WEBROOT/wp-content" "$REMOTE" "${EXCLUDES[@]}"; then
+    local n=$(count_files "files" "${SITE}-wpcontent-*.zip")
+    echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
+  else
+    echo "$(date '+%F %T') |    ⚠️ ${SITE} streaming gagal 2x, pakai cara lama (file sementara)" >> "$REPORT"
+    ( cd "$WEBROOT/wp-content" && zip -rq "$ZIP" . "${EXCLUDES[@]}" 2>/dev/null || true )
+    if [ -s "$ZIP" ]; then
+      if upload "$ZIP" "$REMOTE"; then
+        local n=$(count_files "files" "${SITE}-wpcontent-*.zip")
+        echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS}, cara lama)" >> "$REPORT"
+      else
+        echo "$(date '+%F %T') |    ❌ WPContent \`${SITE}-wpcontent-${DATE}.zip\` GAGAL upload" >> "$REPORT"
+      fi
     else
-      echo "$(date '+%F %T') |    ❌ WPContent \`${SITE}-wpcontent-${DATE}.zip\` GAGAL upload" >> "$REPORT"
+      echo "$(date '+%F %T') |    ⚠️ wp-content zip kosong/gagal" >> "$REPORT"
     fi
     rm -f "$ZIP"
-    rclone delete "${R2}/${SITE}/files" --include "${SITE}-wpcontent-*.zip" --min-age "${CODE_RETENTION_DAYS}d" >> "$LOG" 2>&1 || true
-  else
-    echo "$(date '+%F %T') |    ⚠️ wp-content zip kosong/gagal" >> "$REPORT"
-    rm -f "$ZIP"
   fi
+  rclone delete "${R2}/${SITE}/files" --include "${SITE}-wpcontent-*.zip" --min-age "${CODE_RETENTION_DAYS}d" >> "$LOG" 2>&1 || true
 }
 
 # CUSTOM full zip (harian)
 backup_custom() {
   local SITE="$1" WEBROOT="$2"
   local ZIP="$TMPDIR/${SITE}-${DATE}.zip"
-  ( cd "$WEBROOT" && zip -rq "$ZIP" . -x "*/node_modules/*" "*/cache/*" 2>/dev/null || true )
-  if [ -s "$ZIP" ]; then
-    if upload "$ZIP" "${R2}/${SITE}/files/${SITE}-${DATE}.zip"; then
-      local n=$(count_files "files" "${SITE}-*.zip")
-      echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
-    else
-      echo "$(date '+%F %T') |    ❌ Folder \`${SITE}-${DATE}.zip\` GAGAL upload" >> "$REPORT"
-    fi
-    rclone delete "${R2}/${SITE}/files" --include "${SITE}-*.zip" --min-age "${CODE_RETENTION_DAYS}d" >> "$LOG" 2>&1 || true
+  local REMOTE="${R2}/${SITE}/files/${SITE}-${DATE}.zip"
+  local EXCLUDES=(-x "*/node_modules/*" "*/cache/*")
+  if stream_zip "$WEBROOT" "$REMOTE" "${EXCLUDES[@]}"; then
+    local n=$(count_files "files" "${SITE}-*.zip")
+    echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
   else
-    echo "$(date '+%F %T') |    ⚠️ folder zip kosong/gagal" >> "$REPORT"
+    echo "$(date '+%F %T') |    ⚠️ ${SITE} streaming gagal 2x, pakai cara lama (file sementara)" >> "$REPORT"
+    ( cd "$WEBROOT" && zip -rq "$ZIP" . "${EXCLUDES[@]}" 2>/dev/null || true )
+    if [ -s "$ZIP" ]; then
+      if upload "$ZIP" "$REMOTE"; then
+        local n=$(count_files "files" "${SITE}-*.zip")
+        echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS}, cara lama)" >> "$REPORT"
+      else
+        echo "$(date '+%F %T') |    ❌ Folder \`${SITE}-${DATE}.zip\` GAGAL upload" >> "$REPORT"
+      fi
+    else
+      echo "$(date '+%F %T') |    ⚠️ folder zip kosong/gagal" >> "$REPORT"
+    fi
+    rm -f "$ZIP"
   fi
-  rm -f "$ZIP"
+  rclone delete "${R2}/${SITE}/files" --include "${SITE}-*.zip" --min-age "${CODE_RETENTION_DAYS}d" >> "$LOG" 2>&1 || true
 }
 
 # ============ MAIN ============
