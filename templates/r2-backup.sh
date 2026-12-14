@@ -4,7 +4,9 @@
 #  Auto-detect semua situs di /var/www/
 #  - DB        : harian, retensi dari BACKUP_RETENTION_DAYS (default 14 hari)
 #  - WordPress : zip PENUH wp-content (uploads+plugins+themes+mu-plugins,
-#                minus cache/updraft/wflogs/sampah) harian,
+#                minus cache/updraft/wflogs/sampah) harian, PLUS zip root
+#                non-core (folder ekstra seperti /yda, .htaccess, wp-config.php
+#                untuk salt) supaya tidak hilang saat restore (kasus 2026-12-14),
 #                retensi dari BACKUP_RETENTION_DAYS
 #  - Custom    : zip full harian (retensi dari BACKUP_RETENTION_DAYS)
 #  DB creds dibaca dari /var/www/<site>/server/.env bila ada, fallback ke r2-sites.conf
@@ -168,6 +170,40 @@ backup_wpcontent() {
   rclone delete "${R2}/${SITE}/files" --include "${SITE}-wpcontent-*.zip" --min-age "${CODE_RETENTION_DAYS}d" >> "$LOG" 2>&1 || true
 }
 
+# WordPress ROOT non-core: semua isi webroot di luar core WP dan wp-content.
+# Folder ekstra (mis. /yda script statis), .htaccess, file verifikasi, dan
+# wp-config.php (salt-nya menentukan lisensi theme/plugin terenkripsi).
+# Tanpa ini folder ekstra hilang saat restore karena backup lama hanya
+# mengambil DB + wp-content (terbukti 2026-12-14 hannafatimatuzzahro.com/yda).
+backup_wp_root() {
+  local SITE="$1" WEBROOT="$2"
+  local ZIP="$TMPDIR/${SITE}-wproot-${DATE}.zip"
+  local REMOTE="${R2}/${SITE}/files/${SITE}-wproot-${DATE}.zip"
+  local EXCLUDES=(-x "wp-content/*" "wp-content.bak-*/*" "wp-admin/*" "wp-includes/*"
+                    "index.php" "wp-activate.php" "wp-blog-header.php" "wp-comments-post.php"
+                    "wp-config-sample.php" "wp-cron.php" "wp-links-opml.php" "wp-load.php"
+                    "wp-login.php" "wp-mail.php" "wp-settings.php" "wp-signup.php"
+                    "wp-trackback.php" "xmlrpc.php" "license.txt" "readme.html")
+  if stream_zip "$WEBROOT" "$REMOTE" "${EXCLUDES[@]}"; then
+    local n=$(count_files "files" "${SITE}-wproot-*.zip")
+    echo "$(date '+%F %T') |    ✅ WP-Root \`${SITE}-wproot-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
+  else
+    echo "$(date '+%F %T') |    ⚠️ ${SITE} root streaming gagal 2x, pakai cara lama (file sementara)" >> "$REPORT"
+    ( cd "$WEBROOT" && zip -rq "$ZIP" . "${EXCLUDES[@]}" 2>/dev/null || true )
+    if [ -s "$ZIP" ]; then
+      if upload "$ZIP" "$REMOTE"; then
+        echo "$(date '+%F %T') |    ✅ WP-Root \`${SITE}-wproot-${DATE}.zip\` (cara lama)" >> "$REPORT"
+      else
+        echo "$(date '+%F %T') |    ❌ WP-Root \`${SITE}-wproot-${DATE}.zip\` GAGAL upload" >> "$REPORT"
+      fi
+    else
+      echo "$(date '+%F %T') |    ⚠️ root zip kosong/gagal" >> "$REPORT"
+    fi
+    rm -f "$ZIP"
+  fi
+  rclone delete "${R2}/${SITE}/files" --include "${SITE}-wproot-*.zip" --min-age "${CODE_RETENTION_DAYS}d" >> "$LOG" 2>&1 || true
+}
+
 # CUSTOM full zip (harian)
 backup_custom() {
   local SITE="$1" WEBROOT="$2"
@@ -222,6 +258,7 @@ for webdir in /var/www/*/; do
     echo "   _(WordPress)_" >> "$REPORT"
     backup_db "$site" "$dbinfo"
     backup_wpcontent "$site" "$webdir"
+    backup_wp_root "$site" "$webdir"
   else
     echo "   _(Custom site)_" >> "$REPORT"
     backup_db "$site" "$dbinfo"

@@ -379,7 +379,74 @@ restore_wp() {
   if command -v wp >/dev/null 2>&1; then
     ( cd "$WEBROOT" && wp cache flush --allow-root >/dev/null 2>&1 ) || true
   fi
-  rm -rf "$WEBROOT/wp-content/cache/"* 2>/dev/null || true
+  rm -rf "$WEBROOT/wp-content/cache/"* "$WEBROOT/wp-content/boost-cache/"* \
+         "$WEBROOT/wp-content/w3tc-config/"* 2>/dev/null || true
+}
+
+# ---------- Deteksi prefix tabel ----------
+# Prefix custom (wp9o_, wpkal_, wpyj_) membuat situs tampil seperti instalasi
+# kosong bila wp-config masih wp_. Tabel *_options pertama juga bisa tabel
+# plugin (tds_options) atau sisa instalasi kosong. Pilih prefix dengan post
+# terbit terbanyak (kasus neazone/rajawali/kaltarastories/merahbiru 2026-12-14).
+detect_prefix() {
+  local best="" best_n=-1 tbl prefix n
+  while read -r tbl; do
+    [ -n "$tbl" ] || continue
+    prefix="${tbl%options}"
+    n=$(mysql_cmd -N -s -e \
+      "SELECT COUNT(*) FROM \`$DB_NAME\`.\`${prefix}posts\` WHERE post_type='post' AND post_status='publish';" \
+      2>/dev/null || echo -1)
+    case "$n" in ''|*[!0-9-]*) n=-1 ;; esac
+    if [ "$n" -gt "$best_n" ]; then best_n="$n"; best="$prefix"; fi
+  done <<EOF
+$(mysql_cmd -N -s -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME LIKE '%options';" 2>/dev/null)
+EOF
+  if [ -n "$best" ] && [ "$best_n" -ge 0 ]; then
+    local cur
+    cur=$(sed -n "s/.*\$table_prefix[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" "$WEBROOT/wp-config.php" | head -1)
+    if [ "$cur" != "$best" ]; then
+      cp -a "$WEBROOT/wp-config.php" "$WEBROOT/wp-config.php.bak-prefix-$(date +%F-%H%M%S)"
+      sed -i "s/\(\$table_prefix[[:space:]]*=[[:space:]]*'\)[^']*\('.*\)/\1${best}\2/" "$WEBROOT/wp-config.php"
+      info "Prefix tabel disesuaikan: '${cur:-?}' -> '$best' ($best_n post terbit)."
+    else
+      info "Prefix tabel sudah benar: '$best' ($best_n post terbit)."
+    fi
+  else
+    warn "Prefix tabel tidak terdeteksi otomatis — cek manual table_prefix di wp-config.php."
+  fi
+}
+
+# ---------- Restore root non-core (bila backup punya) ----------
+# Folder ekstra seperti /yda dan .htaccess. wp-config.php dari backup TIDAK
+# menimpa yang aktif (kredensial DB bisa beda), tapi disimpan untuk salt:
+# lisensi theme/plugin terenkripsi salt lama (kasus eiPro 2026-12-14).
+restore_wp_root() {
+  local root_file
+  root_file=$(rclone lsf "${REMOTE}:${BUCKET}/${SITE}/files" --files-only 2>/dev/null \
+    | grep -E -- "-wproot-${DATE}\\.zip$" | head -1)
+  if [ -z "$root_file" ]; then
+    warn "Backup $DATE tidak punya zip root non-core (backup lama) — folder ekstra root tidak direstore."
+    return 0
+  fi
+  local f="$TMP_BASE/${SITE}-${DATE}/$root_file"
+  local stage="$TMP_BASE/${SITE}-${DATE}/wproot-new"
+  echo "=== [root] Download $root_file ==="
+  mkdir -p "$(dirname "$f")" "$stage"
+  rclone copyto "${REMOTE}:${BUCKET}/${SITE}/files/${root_file}" "$f" \
+    || die "Download root non-core gagal."
+  verify_download "${REMOTE}:${BUCKET}/${SITE}/files/${root_file}" "$f"
+  unzip -oq "$f" -d "$stage" || die "Unzip root non-core gagal."
+  if [ -f "$stage/wp-config.php" ]; then
+    mkdir -p "$SNAP_DIR"
+    cp -a "$stage/wp-config.php" "$SNAP_DIR/${SITE}-wp-config-backup-${DATE}.php"
+    chmod 600 "$SNAP_DIR/${SITE}-wp-config-backup-${DATE}.php"
+    rm -f "$stage/wp-config.php"
+    warn "wp-config.php backup disimpan di $SNAP_DIR/${SITE}-wp-config-backup-${DATE}.php (salt lama untuk lisensi, tidak menimpa wp-config aktif)."
+  fi
+  cp -a "$stage/." "$WEBROOT/"
+  chown -R www-data:www-data "$WEBROOT" 2>/dev/null || true
+  rm -rf "$stage" "$f"
+  info "Root non-core berhasil di-restore dari backup $DATE."
 }
 
 # ---------- Download saja ----------
@@ -500,7 +567,9 @@ fi
 
 # 10) Jalankan restore.
 [ "$NEED_DB" = "1" ] && restore_db
+[ "$NEED_DB" = "1" ] && detect_prefix
 [ "$NEED_WP" = "1" ] && restore_wp
+[ "$NEED_WP" = "1" ] && restore_wp_root
 
 # 11) Verifikasi + laporan.
 verify_restore

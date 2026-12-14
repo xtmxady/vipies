@@ -42,6 +42,14 @@ opcache.revalidate_freq=60
 opcache.validate_timestamps=1
 OPC
 
+# memory_limit 512M: default 128M membuat situs berita 500 di plugin cache
+# (wp-fastest-cache merahbirunews, 2026-12-14). Lewat conf.d supaya tidak
+# mengutak-atik php.ini utama.
+cat > /etc/php/${PHP_VERSION}/fpm/conf.d/21-memory.ini <<'MEM'
+memory_limit = 512M
+MEM
+ok "memory_limit PHP-FPM 512M"
+
 systemctl enable php${PHP_VERSION}-fpm >/dev/null 2>&1
 systemctl restart php${PHP_VERSION}-fpm >/dev/null 2>&1
 ok "OPcache aktif (128MB, 10k files) — semua site baru otomatis dapat"

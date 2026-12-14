@@ -15,6 +15,10 @@ set -u
 cd "$(dirname "$0")/.."
 source modules/lib.sh
 
+# Binary hermes terpasang di ~/.local/bin yang belum masuk PATH sesi
+# non-interaktif, hermes doctor gagal rc=1 padahal terinstall (2026-12-14).
+export PATH="$HOME/.local/bin:$PATH"
+
 NC='\033[0m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'
 log() { echo -e "${GREEN}✓${NC} $*"; }
 warn() { echo -e "${YELLOW}⚠${NC} $*"; }
@@ -45,7 +49,7 @@ if ! command -v 9router >/dev/null 2>&1; then
 else
   log "9router sudah ada ($(9router --version 2>&1 | head -1))"
 fi
-9router --version 2>&1 | head -1 | xargs -I{} log "9router {}"
+log "9router $(9router --version 2>&1 | head -1)"
 
 # ---------- 4. UFW buka port 20128 ----------
 step "UFW buka 20128..."

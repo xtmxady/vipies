@@ -256,7 +256,23 @@ DOMAIN="${1:-}"
 TYPE="${2:-static}"
 MODE="${3:-}"
 
-[ -z "$DOMAIN" ] && { echo "Usage: vipies-add-site <domain> <wp|static> [nonwww]"; exit 1; }
+case "$DOMAIN" in
+  -h|--help|"")
+    echo "Usage: vipies-add-site <domain> <wp|static> [nonwww]"
+    [ -z "$DOMAIN" ] && exit 1 || exit 0 ;;
+esac
+if ! echo "$DOMAIN" | grep -qE '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$'; then
+  echo "✗ Domain tidak valid: $DOMAIN"
+  exit 1
+fi
+# Jangan timpa vhost lama hasil restore yang sudah punya SSL: dulu new-site
+# menimpa vhost ber-443 menjadi listen 80 saja (2026-12-14).
+if [ -f "/etc/nginx/sites-available/$DOMAIN" ] && grep -q "listen 443" "/etc/nginx/sites-available/$DOMAIN"; then
+  echo "✓ Vhost $DOMAIN sudah ada dan punya SSL (443) — tidak ditimpa."
+  ln -sfn "/etc/nginx/sites-available/$DOMAIN" "/etc/nginx/sites-enabled/$DOMAIN"
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx
+  exit 0
+fi
 
 # Pilih template
 case "$TYPE" in

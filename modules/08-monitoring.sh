@@ -9,9 +9,24 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source modules/lib.sh
 
-# Tulis file config terpusat (idempotent — hanya jika ada nilai)
+# Tulis file config terpusat TANPA menimpa nilai yang sudah ada.
+# Dulu modul ini menimpa /etc/vipies.conf utuh: ADMINER_PASS hilang dan
+# R2_REMOTE_NAME/R2_BUCKET balik ke default r2/hermes bila .env belum
+# lengkap (2026-12-14). Nilai lama dipertahankan, .env hanya mengisi
+# yang kosong, kunci lain yang sudah ada tidak dihapus.
 step "Menulis /etc/vipies.conf (credentials utk cron)..."
 mkdir -p /etc/vipies
+OLD_CONF=""
+[ -f /etc/vipies.conf ] && OLD_CONF=$(cat /etc/vipies.conf)
+old_val() { echo "$OLD_CONF" | grep "^$1=" | head -1 | cut -d= -f2- || true; }
+TG_BOT_TOKEN="${TG_BOT_TOKEN:-$(old_val TG_BOT_TOKEN)}"
+TG_CHAT_ID="${TG_CHAT_ID:-$(old_val TG_CHAT_ID)}"
+R2_REMOTE_NAME="${R2_REMOTE_NAME:-${BACKUP_REMOTE_NAME:-$(old_val R2_REMOTE_NAME)}}"
+R2_BUCKET="${R2_BUCKET:-${BACKUP_BUCKET:-$(old_val R2_BUCKET)}}"
+SITE_URL="${SITE_URL:-$(old_val SITE_URL)}"
+CF_API_TOKEN="${CF_API_TOKEN:-$(old_val CF_API_TOKEN)}"
+ADMINER_PASS="${ADMINER_PASS:-$(old_val ADMINER_PASS)}"
+BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-$(old_val BACKUP_RETENTION_DAYS)}"
 cat > /etc/vipies.conf <<CONF
 # vipies — credentials (dibaca oleh script yang jalan via cron)
 # Di-generate otomatis oleh setup.sh dari .env. JANGAN edit manual.
@@ -19,6 +34,8 @@ TG_BOT_TOKEN=${TG_BOT_TOKEN:-}
 TG_CHAT_ID=${TG_CHAT_ID:-}
 R2_REMOTE_NAME=${R2_REMOTE_NAME:-r2}
 R2_BUCKET=${R2_BUCKET:-hermes}
+BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
+ADMINER_PASS=${ADMINER_PASS:-}
 SITE_URL=${SITE_URL:-https://www.seribukafetrk.com}
 CF_API_TOKEN=${CF_API_TOKEN:-}
 CONF

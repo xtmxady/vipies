@@ -104,12 +104,27 @@ else
   fi
 fi
 
-# Cron 00:00 harian
+# Cron backup situs 01.00 + config 03.00, sama dengan produksi lama.
+# Dulu modul ini memasang 00.00 sehingga jadwal berubah diam-diam saat
+# pindah server (2026-12-14).
 if ! crontab -l 2>/dev/null | grep -q 'r2-backup.sh'; then
-  ( crontab -l 2>/dev/null; echo "0 0 * * * bash /root/r2-backup.sh >> /var/log/r2-backup-cron.log 2>&1" ) | crontab -
-  ok "Cron backup dipasang: 0 0 * * * (tiap tengah malam)"
+  ( crontab -l 2>/dev/null; echo "0 1 * * * bash /root/r2-backup.sh >> /var/log/r2-backup-cron.log 2>&1" ) | crontab -
+  ok "Cron backup situs dipasang: 0 1 * * *"
 else
-  ok "Cron backup sudah ada"
+  ok "Cron backup situs sudah ada"
+fi
+# Wrapper + cron backup config 03.00 (modul 14 juga memasang wrapper ini).
+cat > /root/migrate-backup.sh <<WRAPPER
+#!/bin/bash
+# Wrapper backup config server (modul 14 vipies) — dibuat otomatis.
+cd "$(pwd)" && bash modules/14-config-backup.sh backup
+WRAPPER
+chmod +x /root/migrate-backup.sh
+if ! crontab -l 2>/dev/null | grep -q 'migrate-backup.sh'; then
+  ( crontab -l 2>/dev/null; echo "0 3 * * * bash /root/migrate-backup.sh >> /root/migrate-backup.log 2>&1" ) | crontab -
+  ok "Cron backup config dipasang: 0 3 * * *"
+else
+  ok "Cron backup config sudah ada"
 fi
 
 # Write config for backup script (used by cron)

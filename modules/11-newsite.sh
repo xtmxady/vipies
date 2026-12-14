@@ -18,7 +18,16 @@ cat > /usr/local/bin/vipies-new-site << 'HELPER'
 set -euo pipefail
 
 DOMAIN="${1:-}"
-[ -z "$DOMAIN" ] && { echo "Usage: vipies-new-site <domain> [wp|static] [dbname] [dbuser] [dbpass] [nonwww]"; exit 1; }
+case "$DOMAIN" in
+  -h|--help|"")
+    echo "Usage: vipies-new-site <domain> [wp|static] [dbname] [dbuser] [dbpass] [nonwww]"
+    [ -z "$DOMAIN" ] && exit 1 || exit 0 ;;
+esac
+# Validasi domain: --help dulu dianggap nama domain dan dibuatkan situs.
+if ! echo "$DOMAIN" | grep -qE '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$'; then
+  echo "✗ Domain tidak valid: $DOMAIN"
+  exit 1
+fi
 TYPE="${2:-wp}"
 WEBROOT="/var/www/$DOMAIN"
 
@@ -117,7 +126,7 @@ echo "=============================================="
 echo "✅ Situs WordPress '$DOMAIN' siap!"
 echo "  Root:      $WEBROOT"
 echo "  DB:        $DBNAME (user $DBUSER)"
-echo "  DB pass:   $DBPASS       <-- simpan! di /root/r2-sites.conf"
+echo "  DB pass:   tersimpan di /root/r2-sites.conf dan wp-config.php (tidak dicetak ke layar/log)"
 echo "  Mode:      ${MODE:-www (domain utama)}"
 echo ""
 echo "  Langkah terakhir:"
