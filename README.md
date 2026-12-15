@@ -13,7 +13,7 @@ Built primarily for **Ubuntu 24.04**. Also works on **22.04 / 20.04** — PHP, N
 - **PHP-FPM + OPcache** — all common extensions, OPcache 128MB / 10k files
 - **MySQL** — root password setup, create DB + users, change passwords (`vipies-db` helper)
 - **WP-CLI + Certbot** — global wp-cli, SSL via snap certbot (no pyOpenSSL conflicts)
-- **Backup to R2/B2** — automated DB + file backups to Cloudflare R2 or Backblaze B2, configurable retention
+- **Backup to R2/B2** — automated DB + file backups to Cloudflare R2 or Backblaze B2, configurable retention, streaming zip upload via `rclone rcat` (no full-size temp zip on disk), including WordPress root non-core files/folders and `wp-config.php` salts
 - **Monitoring** — cron every 30 min, Telegram alerts when services go down / high RAM / disk / load
 - **Auto-restart** — systemd `Restart=always` for nginx, mysql, php-fpm
 - **Auto-fix permissions** — inotify daemon, real-time chown/chmod on WordPress uploads folders
@@ -128,7 +128,10 @@ Interactive `setup.sh` menu:
 Move your entire server (sites, config, Hermes, 9router, backups) to a new VPS in one go:
 
 ```bash
-# On the OLD VPS (running vipies) — config is auto-backed up daily (cron 03:00)
+# On the OLD VPS (running vipies) — config is auto-backed up daily
+# Module 07 default cron: site backup 01:00, config backup 03:00 (server local time).
+# Production vps tencent runs site backup 00:05 and config backup 04:00 WITA (Asia/Makassar),
+# verified 15 Dec 2026: 27 objects dated 2026-12-15 in B2 bucket hermesyda, all streaming zips OK on first attempt.
 # → config zip uploaded to rclone:R2 → bucket hermes/server-config/
 
 # On the NEW VPS — after modules 1-12 complete:
@@ -137,6 +140,8 @@ sudo bash setup.sh        # then pick [15] Backup/Restore config → restore
 # or manually:
 bash /root/migrate-restore.sh   # download latest config zip from R2, extract to real paths automatically
 ```
+
+Restore fixes from the 14 Dec 2026 vps tencent restore test landed in commit `2280871` (backup/restore of root non-core files, Hermes `.env`, 9router layout, nginx ssl/htpasswd, monitor.js, PHP memory 512 MB, newsite guards).
 
 Restored automatically: **Hermes** (`~/.hermes/` — config, memories, skills, chat history, state.db), **9router** (`~/.9router/`), **Nginx**, **LetsEncrypt SSL**, **PM2 dump**, **crontab**, **fail2ban**, **site .env files**, **rclone.conf**, **MySQL root** (`~/.my.cnf`).
 
