@@ -126,8 +126,12 @@ backup_db() {
   fi
   mysqldump --single-transaction -u "$du" -p"$dp" "$db" 2>/dev/null \
     | gzip > "$TMPDIR/${db}-${DATE}.sql.gz"
-  if [ ! -s "$TMPDIR/${db}-${DATE}.sql.gz" ]; then
-    echo "$(date '+%F %T') |    db: ⚠️ dump gagal/empty" >> "$REPORT"
+  local dump_rc=${PIPESTATUS[0]}
+  local dump_size=$(stat -c%s "$TMPDIR/${db}-${DATE}.sql.gz" 2>/dev/null || echo 0)
+  # Gzip kosong tetap sekitar 20 byte, jadi cek ukuran saja tidak cukup.
+  # Dump dianggap gagal bila mysqldump error atau hasil di bawah 512 byte.
+  if [ "$dump_rc" -ne 0 ] || [ "$dump_size" -lt 512 ]; then
+    echo "$(date '+%F %T') |    db: ❌ dump GAGAL (mysqldump rc=$dump_rc, ukuran ${dump_size} byte)" >> "$REPORT"
     rm -f "$TMPDIR/${db}-${DATE}.sql.gz"
     return
   fi
