@@ -474,7 +474,72 @@ function getStats() {
   return { ramStr, swapStr: swapInfo, cpuStr, disk: diskStr, pm2Lines, loadAvg, uptime };
 }
 
+// Alert login SSH berhasil (ditambah 15 Des 2026 atas persetujuan user)
+// Baca baris Accepted baru di /var/log/auth.log sejak posisi terakhir.
+// Pertama jalan hanya mencatat posisi, tidak alert login lama.
+const SSH_STATE_FILE = '/etc/vipies/ssh_login_state.json';
+const SSH_AUTH_LOG = '/var/log/auth.log';
+
+async function checkSshLogins() {
+  try {
+    const st = fs.statSync(SSH_AUTH_LOG);
+    let state = null;
+    try {
+      if (fs.existsSync(SSH_STATE_FILE)) {
+        state = JSON.parse(fs.readFileSync(SSH_STATE_FILE, 'utf8'));
+      }
+    } catch (e) { state = null; }
+
+    if (!state || typeof state.offset !== 'number') {
+      fs.mkdirSync('/etc/vipies', { recursive: true });
+      fs.writeFileSync(SSH_STATE_FILE, JSON.stringify({ inode: st.ino, offset: st.size }), 'utf8');
+      console.log('SSH alert: posisi awal dicatat, offset ' + st.size);
+      return;
+    }
+
+    let start = state.offset;
+    if (state.inode !== st.ino || st.size < start) start = 0; // log terrotasi
+    if (st.size === start) return;
+
+    const fd = fs.openSync(SSH_AUTH_LOG, 'r');
+    const len = st.size - start;
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, start);
+    fs.closeSync(fd);
+
+    const lines = buf.toString('utf8').split('\n');
+    const re = /^(\S+)\s+\S+\s+sshd\[\d+\]: Accepted (\S+) for (\S+) from (\S+) port (\d+)/;
+    const logins = [];
+    for (const line of lines) {
+      const m = line.match(re);
+      if (m) logins.push({ time: m[1], method: m[2], user: m[3], ip: m[4], port: m[5] });
+    }
+
+    fs.mkdirSync('/etc/vipies', { recursive: true });
+    fs.writeFileSync(SSH_STATE_FILE, JSON.stringify({ inode: st.ino, offset: st.size }), 'utf8');
+
+    for (const l of logins.slice(0, 20)) {
+      const jam = l.time.replace('T', ' ').slice(0, 19);
+      const msg = '\uD83D\uDD10 <b>Login SSH berhasil</b>\n' +
+        'User: <code>' + l.user + '</code>\n' +
+        'Dari IP: <code>' + l.ip + '</code> port ' + l.port + '\n' +
+        'Metode: ' + l.method + '\n' +
+        'Jam: ' + jam + ' WITA';
+      await sendTelegram(msg);
+      console.log('SSH alert terkirim: ' + l.user + ' dari ' + l.ip + ' ' + jam);
+    }
+    if (logins.length > 20) {
+      await sendTelegram('\uD83D\uDD10 Login SSH berhasil lainnya: ' + (logins.length - 20) + ' login dalam 10 menit terakhir, cek /var/log/auth.log');
+    }
+  } catch (e) {
+    console.error('SSH login check error:', e.message);
+  }
+}
+
 async function main() {
+  // 0. Alert login SSH baru (error di sini tidak menjatuhkan monitor utama)
+  await checkSshLogins();
+
   // 1. Evaluasi Failover Cloudflare (jika dikonfigurasi)
   let cfInfoStr = '';
   try {
