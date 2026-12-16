@@ -16,6 +16,7 @@ ensure fail2ban
 
 cat > /etc/fail2ban/jail.local <<'JAIL'
 [DEFAULT]
+ignoreip = 127.0.0.1/8 ::1
 bantime = 1h
 findtime = 10m
 maxretry = 5
@@ -44,8 +45,15 @@ ignoreregex =
 FILT
 
 systemctl enable fail2ban >/dev/null 2>&1
-systemctl restart fail2ban >/dev/null 2>&1
-ok "fail2ban aktif (sshd + nginx-wp-login)"
+systemctl restart fail2ban
+# Verifikasi sungguhan: config ter-restore tanpa paket pernah membuat
+# fail2ban diam-diam tidak jalan (kasus vps tencent 2026-12-16).
+if systemctl is-active --quiet fail2ban && fail2ban-client status >/dev/null 2>&1; then
+  ok "fail2ban aktif (sshd + nginx-wp-login)"
+else
+  echo "GAGAL: fail2ban tidak aktif setelah restart, periksa: systemctl status fail2ban" >&2
+  exit 1
+fi
 
 # ---------- 2. Lock eksekusi PHP di WordPress uploads ----------
 step "Mengunci folder uploads (cegah eksekusi PHP shell)..."

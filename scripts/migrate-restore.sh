@@ -110,6 +110,13 @@ if [ -f "$STAGE/crontab.txt" ]; then
 fi
 
 # ---------- fail2ban ----------
+# Paketnya wajib ada dulu: restore config saja pernah membuat fail2ban
+# tidak terpasang dan brute-force bebas tanpa ban (vps tencent 2026-12-16).
+if ! dpkg -s fail2ban >/dev/null 2>&1; then
+  echo "   fail2ban belum terpasang, menginstall..." | tee -a "$LOG"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y fail2ban >/dev/null 2>&1 \
+    || echo "   ⚠️ Install fail2ban GAGAL, pasang manual: apt-get install -y fail2ban" | tee -a "$LOG"
+fi
 restore "fail2ban/jail.local" "/etc/fail2ban"
 restore "fail2ban/filter.d" "/etc/fail2ban"
 restore "fail2ban/action.d" "/etc/fail2ban"
