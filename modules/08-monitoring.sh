@@ -331,6 +331,8 @@ async function evaluateCloudflareFailover() {
   } else if (cgkStatus === 'operational') {
     state.operational_count = (state.operational_count || 0) + 1;
     state.degraded_count = 0;
+    // Inisialisasi mode: operational dari unknown berarti DNS oren, tanpa ubah DNS
+    if (state.current_mode === 'unknown') state.current_mode = 'orange';
 
     // Hysteresis: butuh 3x berturut-turut stabil operational
     if (state.operational_count >= 3 && state.current_mode === 'grey') {
