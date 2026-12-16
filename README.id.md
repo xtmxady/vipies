@@ -84,6 +84,7 @@ sudo bash setup.sh
 | 13-migrate | Install Hermes + 9router + restore config server dari R2 |
 | 14-swap | Pastikan swap 2GB (default) + tuning swappiness |
 | 19-r2-restore | Restore situs WP dari backup R2/B2 (`vipies-restore`) — DB dan/atau wp-content, atau download saja |
+| 20-cloudflare-cache | Pasang Cache Rules Cloudflare standar (`vipies-cf-cache <domain> [--dry-run]`) — robots 24 jam, feed 30 menit, HTML 2 jam, browser_cache_ttl 0 |
 
 ### Verifikasi setelah setup
 

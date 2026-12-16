@@ -84,6 +84,7 @@ sudo bash setup.sh
 | 13-migrate | Hermes + 9router install + restore server config from R2 |
 | 14-swap | Ensure 2GB swap + swappiness=10 |
 | 19-r2-restore | Restore a WP site from R2/B2 backup (`vipies-restore`) — DB and/or wp-content, or download-only |
+| 20-cloudflare-cache | Install standard Cloudflare Cache Rules (`vipies-cf-cache <domain> [--dry-run]`) — robots 24h, feed 30m, HTML 2h, browser_cache_ttl 0 |
 
 ### Verify after setup
 
