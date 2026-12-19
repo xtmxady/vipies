@@ -31,6 +31,10 @@ TG_TOKEN="${TG_BOT_TOKEN:-}"
 TG_CHAT="${TG_CHAT_ID:-}"
 
 DATE=$(date +%F)
+# Label siklus retensi X/Y: X posisi tanggal backup dalam siklus retensi,
+# berputar 1..retensi lalu kembali 1 (bukan nomor urut salinan yang terus naik).
+CYCLE_DB=$(( ( $(TZ=UTC date -d "$DATE" +%s) / 86400 % DB_RETENTION_DAYS ) + 1 ))
+CYCLE_CODE=$(( ( $(TZ=UTC date -d "$DATE" +%s) / 86400 % CODE_RETENTION_DAYS ) + 1 ))
 TMPDIR="/tmp/r2backup"
 mkdir -p "$TMPDIR"
 
@@ -137,7 +141,7 @@ backup_db() {
   fi
   if upload "$TMPDIR/${db}-${DATE}.sql.gz" "${R2}/${SITE}/db/${db}-${DATE}.sql.gz"; then
     local n=$(count_files "db" "${db}-*.sql.gz")
-    echo "$(date '+%F %T') |    ✅ DB \`${db}-${DATE}.sql.gz\` (ke-$n/${DB_RETENTION_DAYS})" >> "$REPORT"
+    echo "$(date '+%F %T') |    ✅ DB \`${db}-${DATE}.sql.gz\` ($CYCLE_DB/${DB_RETENTION_DAYS})" >> "$REPORT"
   else
     echo "$(date '+%F %T') |    ❌ DB \`${db}-${DATE}.sql.gz\` GAGAL upload" >> "$REPORT"
   fi
@@ -155,14 +159,14 @@ backup_wpcontent() {
                     "updraft/*" "speedycache-config/*" "advanced-cache.php" "maintenance.php" "mysqlmon.sh")
   if stream_zip "$WEBROOT/wp-content" "$REMOTE" "${EXCLUDES[@]}"; then
     local n=$(count_files "files" "${SITE}-wpcontent-*.zip")
-    echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
+    echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` ($CYCLE_CODE/${CODE_RETENTION_DAYS})" >> "$REPORT"
   else
     echo "$(date '+%F %T') |    ⚠️ ${SITE} streaming gagal 2x, pakai cara lama (file sementara)" >> "$REPORT"
     ( cd "$WEBROOT/wp-content" && zip -rq "$ZIP" . "${EXCLUDES[@]}" 2>/dev/null || true )
     if [ -s "$ZIP" ]; then
       if upload "$ZIP" "$REMOTE"; then
         local n=$(count_files "files" "${SITE}-wpcontent-*.zip")
-        echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS}, cara lama)" >> "$REPORT"
+        echo "$(date '+%F %T') |    ✅ WPContent \`${SITE}-wpcontent-${DATE}.zip\` ($CYCLE_CODE/${CODE_RETENTION_DAYS}, cara lama)" >> "$REPORT"
       else
         echo "$(date '+%F %T') |    ❌ WPContent \`${SITE}-wpcontent-${DATE}.zip\` GAGAL upload" >> "$REPORT"
       fi
@@ -190,7 +194,7 @@ backup_wp_root() {
                     "wp-trackback.php" "xmlrpc.php" "license.txt" "readme.html")
   if stream_zip "$WEBROOT" "$REMOTE" "${EXCLUDES[@]}"; then
     local n=$(count_files "files" "${SITE}-wproot-*.zip")
-    echo "$(date '+%F %T') |    ✅ WP-Root \`${SITE}-wproot-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
+    echo "$(date '+%F %T') |    ✅ WP-Root \`${SITE}-wproot-${DATE}.zip\` ($CYCLE_CODE/${CODE_RETENTION_DAYS})" >> "$REPORT"
   else
     echo "$(date '+%F %T') |    ⚠️ ${SITE} root streaming gagal 2x, pakai cara lama (file sementara)" >> "$REPORT"
     ( cd "$WEBROOT" && zip -rq "$ZIP" . "${EXCLUDES[@]}" 2>/dev/null || true )
@@ -216,14 +220,14 @@ backup_custom() {
   local EXCLUDES=(-x "*/node_modules/*" "*/cache/*")
   if stream_zip "$WEBROOT" "$REMOTE" "${EXCLUDES[@]}"; then
     local n=$(count_files "files" "${SITE}-*.zip")
-    echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS})" >> "$REPORT"
+    echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` ($CYCLE_CODE/${CODE_RETENTION_DAYS})" >> "$REPORT"
   else
     echo "$(date '+%F %T') |    ⚠️ ${SITE} streaming gagal 2x, pakai cara lama (file sementara)" >> "$REPORT"
     ( cd "$WEBROOT" && zip -rq "$ZIP" . "${EXCLUDES[@]}" 2>/dev/null || true )
     if [ -s "$ZIP" ]; then
       if upload "$ZIP" "$REMOTE"; then
         local n=$(count_files "files" "${SITE}-*.zip")
-        echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` (ke-$n/${CODE_RETENTION_DAYS}, cara lama)" >> "$REPORT"
+        echo "$(date '+%F %T') |    ✅ Folder \`${SITE}-${DATE}.zip\` ($CYCLE_CODE/${CODE_RETENTION_DAYS}, cara lama)" >> "$REPORT"
       else
         echo "$(date '+%F %T') |    ❌ Folder \`${SITE}-${DATE}.zip\` GAGAL upload" >> "$REPORT"
       fi

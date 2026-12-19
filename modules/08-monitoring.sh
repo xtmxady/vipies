@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================
 #  vipies — 08-monitoring.sh
-#  Monitoring layanan + notif Telegram (cron tiap 30 menit)
+#  Monitoring layanan + notif Telegram, satu script monitor.js (cron tiap 10 menit)
 #  Credentials disimpan di /etc/vipies.conf (dibaca saat cron,
 #  karena cron tidak mewarisi env dari setup.sh)
 # ============================================================
@@ -42,60 +42,8 @@ CONF
 chmod 600 /etc/vipies.conf
 ok "/etc/vipies.conf ditulis (chmod 600)"
 
-step "Membuat script monitor (/usr/local/bin/vipies-monitor)..."
-cat > /usr/local/bin/vipies-monitor <<'MON'
-#!/bin/bash
-# vipies-monitor — cek kesehatan layanan, kirim alarm ke Telegram jika down
-# Dibaca config dari /etc/vipies.conf (karena cron tidak mewarisi env).
-MON
-
-cat >> /usr/local/bin/vipies-monitor <<'MON'
-[ -f /etc/vipies.conf ] && source /etc/vipies.conf
-TG_BOT="${TG_BOT_TOKEN:-}"
-TG_CHAT="${TG_CHAT_ID:-}"
-[ -z "$TG_BOT" ] || [ -z "$TG_CHAT" ] && exit 0
-
-check() { systemctl is-active --quiet "$1"; }
-
-ALERTS=""
-# Deteksi service php-fpm otomatis
-PHP_FPM=$(ls /lib/systemd/system/php*-fpm.service 2>/dev/null | head -1 | xargs -n1 basename 2>/dev/null | sed 's/.service//' || echo php8.3-fpm)
-for svc in nginx mysql "$PHP_FPM"; do
-  check "$svc" || ALERTS+="\U0001F534 <b>$svc</b> DOWN!\n"
-done
-
-if command -v pm2 >/dev/null 2>&1; then
-  DEAD=$(pm2 jlist 2>/dev/null | grep -o '"status":"[a-z]*"' | grep -cv online || true)
-  [ "$DEAD" != "0" ] && ALERTS+="\U0001F534 PM2: $DEAD proses mati\n"
-fi
-
-RAM_USED=$(free -m | awk '/^Mem:/{printf "%d", $3}')
-RAM_TOT=$(free -m | awk '/^Mem:/{printf "%d", $2}')
-DISK_USED=$(df / | awk 'NR==2{print $5}')
-LOAD=$(uptime | grep -oE 'load average:.*' | sed 's/load average: //')
-
-# Cek status backup R2 terakhir (dari report backup harian)
-BACKUP_TXT=""
-if [ -f /root/backup-report.txt ]; then
-  # Deteksi tanda gagal pada 15 baris terakhir report
-  if grep -q "⚠️\|gagal\|error" /root/backup-report.txt 2>/dev/null; then
-    ALERTS+="🟠 <b>Backup R2</b>: ada komponen gagal (cek log)\n"
-  fi
-  LAST=$(grep -E "\.sql\.gz|\.zip" /root/backup-report.txt | tail -6 | sed 's/^[0-9-]* [0-9:]* | *//' | tr '\n' ' ')
-  BACKUP_TXT="
-📦 <b>Backup R2 terakhir</b>: $LAST"
-fi
-
-if [ -n "$ALERTS" ]; then
-  MSG="⚠️ <b>MONITOR VIPIES</b> [ALARM]\n$ALERTS\nRAM: ${RAM_USED}/${RAM_TOT}MB | Disk: $DISK_USED | Load: $LOAD$BACKUP_TXT"
-else
-  MSG="✅ <b>MONITOR VIPIES</b> — semua normal\nRAM: ${RAM_USED}/${RAM_TOT}MB | Disk: $DISK_USED | Load: $LOAD$BACKUP_TXT"
-fi
-curl -s -o /dev/null "https://api.telegram.org/bot${TG_BOT}/sendMessage" \
-  -d "chat_id=${TG_CHAT}" --data-urlencode "text=${MSG}" -d "parse_mode=HTML" 2>/dev/null || true
-MON
-chmod +x /usr/local/bin/vipies-monitor
-
+# Satu monitor saja: monitor.js (vipies-monitor bash dihapus 19 Des 2026,
+# logika rangkuman server + backup terakhir digabung ke monitor.js).
 step "Membuat monitor Node standalone (/var/www/monitor.js)..."
 cat > /var/www/monitor.js <<'MONJS'
 const https = require('https');
@@ -538,6 +486,73 @@ async function checkSshLogins() {
   }
 }
 
+
+// Rangkuman server + detail backup terakhir (digabung dari vipies-monitor, 19 Des 2026)
+// Satu monitor saja: monitor.js. Label backup siklus retensi X/Y:
+// X = posisi tanggal backup dalam siklus Y hari, berputar 1..Y lalu kembali 1.
+const BACKUP_REPORT = '/root/backup-report.txt';
+const BACKUP_RETENTION = parseInt(readConf('BACKUP_RETENTION_DAYS'), 10) || 14;
+const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+
+function backupCycle(dateStr, retention) {
+  const p = dateStr.split('-').map(Number);
+  const days = Math.floor(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000);
+  return ((days % retention) + retention) % retention + 1;
+}
+
+function getBackupInfo() {
+  try {
+    const txt = fs.readFileSync(BACKUP_REPORT, 'utf8');
+    const head = txt.match(/BACKUP (\d{4}-\d{2}-\d{2})/);
+    const stamps = [...txt.matchAll(/^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):\d{2} \|/gm)];
+    if (!head || stamps.length === 0) return { text: '', anomalies: ['laporan backup tidak terbaca'] };
+    const dateStr = head[1];
+    const p = dateStr.split('-').map(Number);
+    const tgl = p[2] + ' ' + BULAN_ID[p[1] - 1] + ' ' + p[0];
+    const mulai = stamps[0][2] + ':' + stamps[0][3];
+    const selesai = stamps[stamps.length - 1][2] + ':' + stamps[stamps.length - 1][3];
+    const okCount = (txt.match(/✅/g) || []).length;
+    const failCount = (txt.match(/❌/g) || []).length;
+    const finished = /selesai/.test(txt);
+    const anomalies = [];
+    if (failCount > 0) anomalies.push('backup ' + failCount + ' item gagal');
+    const status = finished ? okCount + ' item berhasil' : 'sedang berjalan, ' + okCount + ' item selesai';
+    const text = '\n\n📦 <b>Backup Terakhir</b>\n' +
+      tgl + ' ' + mulai + '-' + selesai + ' wita\n' +
+      '(' + backupCycle(dateStr, BACKUP_RETENTION) + '/' + BACKUP_RETENTION + ') · ' + status +
+      (failCount > 0 ? ', ' + failCount + ' gagal' : '');
+    return { text, anomalies };
+  } catch (e) {
+    return { text: '', anomalies: ['laporan backup tidak ditemukan'] };
+  }
+}
+
+function getServerSummary(results, backupAnomalies) {
+  const anomalies = [...backupAnomalies];
+  for (const r of results) {
+    if (/DOWN|Timeout/.test(r.status)) anomalies.push(r.url + ' ' + r.status.replace(/[^A-Za-z ]/g, '').trim());
+  }
+  try {
+    const phpFpm = execSync("ls /lib/systemd/system/php*-fpm.service 2>/dev/null | head -1 | xargs -n1 basename 2>/dev/null | sed 's/.service//'").toString().trim() || 'php8.3-fpm';
+    for (const svc of ['nginx', 'mysql', phpFpm]) {
+      try { execSync('systemctl is-active --quiet ' + svc); }
+      catch (e) { anomalies.push(svc + ' DOWN'); }
+    }
+  } catch (e) {}
+  try {
+    const procs = JSON.parse(execSync('pm2 jlist 2>/dev/null').toString());
+    const dead = procs.filter(p => !p.pm2_env || p.pm2_env.status !== 'online');
+    if (dead.length > 0) anomalies.push('PM2 ' + dead.length + ' proses mati');
+  } catch (e) {}
+  const diskPct = parseInt((execSync("df / | tail -1").toString().trim().split(/\s+/)[4] || '0'), 10);
+  if (diskPct >= 90) anomalies.push('disk ' + diskPct + '%');
+  if (os.loadavg()[0] > 4) anomalies.push('load ' + os.loadavg()[0].toFixed(2));
+  const ramPct = (os.totalmem() - os.freemem()) / os.totalmem() * 100;
+  if (ramPct > 90) anomalies.push('RAM ' + ramPct.toFixed(0) + '%');
+  if (anomalies.length === 0) return '\n\n✅ <b>Rangkuman Server:</b> semua normal';
+  return '\n\n⚠️ <b>Rangkuman Server:</b> anomali: ' + anomalies.join(', ');
+}
+
 async function main() {
   // 0. Alert login SSH baru (error di sini tidak menjatuhkan monitor utama)
   await checkSshLogins();
@@ -562,6 +577,7 @@ async function main() {
   const sites = getSites();
   const results = await Promise.all(sites.map(checkSite));
 
+  const backupInfo = getBackupInfo();
   const lines = results.map(function(r) {
     return '🌐 Site ' + r.url + ' : ' + r.status;
   }).join('\n');
@@ -575,7 +591,9 @@ async function main() {
     '💾 Disk: ' + stats.disk + '\n' +
     '📈 Load Avg: ' + stats.loadAvg + '\n' +
     '⏱ Uptime: ' + stats.uptime +
-    cfInfoStr;
+    cfInfoStr +
+    backupInfo.text +
+    getServerSummary(results, backupInfo.anomalies);
 
   await sendTelegram(msg);
   process.exit(0);
@@ -592,11 +610,10 @@ chmod 755 /var/www/monitor.js
 ok "Monitor Node standalone dibuat (/var/www/monitor.js)"
 
 step "Memasang cron monitoring (tiap 10 menit)..."
-if ! crontab -l 2>/dev/null | grep -q 'vipies-monitor'; then
-  ( crontab -l 2>/dev/null; echo "*/10 * * * * /usr/local/bin/vipies-monitor >/dev/null 2>&1" ) | crontab -
-  ok "Cron monitoring aktif (tiap 10 menit)"
-else
-  ok "Cron monitoring sudah ada"
+# Cron vipies-monitor lama dimatikan bila ada (satu monitor saja).
+if crontab -l 2>/dev/null | grep -q '/usr/local/bin/vipies-monitor'; then
+  crontab -l 2>/dev/null | grep -v '/usr/local/bin/vipies-monitor' | crontab -
+  ok "Cron vipies-monitor lama dimatikan"
 fi
 if ! crontab -l 2>/dev/null | grep -q '/var/www/monitor.js'; then
   ( crontab -l 2>/dev/null; echo "*/10 * * * * node /var/www/monitor.js >> /var/log/monitor.log 2>&1" ) | crontab -
@@ -608,7 +625,7 @@ fi
 # Jalankan sekali untuk test
 if [ -n "${TG_BOT_TOKEN:-}" ]; then
   ok "Menjalankan monitor test..."
-  /usr/local/bin/vipies-monitor 2>/dev/null || true
+  node /var/www/monitor.js 2>/dev/null || true
 else
   warn "TG_BOT_TOKEN kosong — lewati test monitor (isi .env)"
 fi
