@@ -516,7 +516,7 @@ function getBackupInfo() {
     const finished = /selesai/.test(txt);
     const anomalies = [];
     if (failCount > 0) anomalies.push('backup ' + failCount + ' item gagal');
-    const status = finished ? okCount + ' item berhasil' : 'sedang berjalan, ' + okCount + ' item selesai';
+    const status = finished ? okCount + ' item berhasil' + (failCount === 0 ? ', semua situs terbackup' : '') : 'sedang berjalan, ' + okCount + ' item selesai';
     const text = '\n\n📦 <b>Backup Terakhir</b>\n' +
       tgl + ' ' + mulai + '-' + selesai + ' wita\n' +
       '(' + backupCycle(dateStr, BACKUP_RETENTION) + '/' + BACKUP_RETENTION + ') · ' + status +
